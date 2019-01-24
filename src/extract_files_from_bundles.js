@@ -1,15 +1,26 @@
 const httpsGet = require('./https_get');
-const extractFilesFromMap = require('./extract_files_from_map');
-const getBundlesFromBootstrap = require('./get_bundles_from_bootstrap');
+const findSourceMapUrls = require('./find_source_map_urls');
+const extractBoostrapFromBundles = require('./extract_bootstrap_from_bundles');
+const extractFilesFromMaps = require('./extract_files_from_maps');
 const writeFiles = require('./write_files');
 const extractNodeModules = require('./extract_node_modules');
-const { info, warning, makeProgress } = require('./log');
+const { makeProgress } = require('./log');
 
-const extractFilesFromBundles = async (projectName, bundleUrls, initialPass = true) => {
+const extractFilesFromBundles = async (projectName, bundleUrls) => {
+  const extractBootstrap = makeProgress('Extracting Webpack bootstrap file');
+  let allBundleUrls;
+  try {
+    allBundleUrls = await extractBoostrapFromBundles(projectName, bundleUrls);
+    extractBootstrap.done();
+  } catch (err) {
+    extractBootstrap.error(err);
+    throw err;
+  }
+
   const gettingBundles = makeProgress('Getting bundles');
   let scriptsContents;
   try {
-    scriptsContents = await Promise.all(bundleUrls.map(url => httpsGet(url, projectName)));
+    scriptsContents = await Promise.all(allBundleUrls.map(url => httpsGet(url, projectName)));
     gettingBundles.done();
   } catch (err) {
     gettingBundles.error(err);
@@ -17,16 +28,14 @@ const extractFilesFromBundles = async (projectName, bundleUrls, initialPass = tr
   }
 
   const findingSourceMapUrls = makeProgress('Finding sourceMapURLs');
-  const sourceMapUrls = [];
-  scriptsContents.forEach((scriptContent, scriptIndex) => {
-    const scriptUrl = bundleUrls[scriptIndex];
-    const match = scriptContent.match(/\/\/# sourceMappingURL=([^\s]*)/);
-    const sourceMapName = match && match[1];
-    if (sourceMapName) {
-      sourceMapUrls.push(new URL(sourceMapName, scriptUrl).toString());
-    }
-  });
-  findingSourceMapUrls.done(`Found ${scriptsContents.length === sourceMapUrls.length ? 'all' : sourceMapUrls.length} sourceMapURLs.`);
+  let sourceMapUrls;
+  try {
+    sourceMapUrls = findSourceMapUrls(allBundleUrls, scriptsContents);
+    findingSourceMapUrls.done(`Found ${scriptsContents.length === sourceMapUrls.length ? 'all' : sourceMapUrls.length} sourceMapURLs.`);
+  } catch (err) {
+    findingSourceMapUrls.error(err);
+    throw err;
+  }
 
   const downloadingSourceMaps = makeProgress('Downloading source maps');
   let sourceMapsContent;
@@ -39,52 +48,29 @@ const extractFilesFromBundles = async (projectName, bundleUrls, initialPass = tr
   }
 
   const extractingFiles = makeProgress('Extracting files from source maps');
-  const unmergedFiles = await Promise.all(sourceMapsContent.map(extractFilesFromMap));
-  const files = unmergedFiles.reduce((obj, newFiles) => {
-    const existingFiles = Object.keys(newFiles)
-      .filter(newFile => obj[newFile] && obj[newFile] !== newFiles[newFile]);
-    if (existingFiles.length) {
-      warning(`The following files will be overwritten with different content: ${existingFiles.join(', ')}.`);
-    }
-    return { ...obj, ...newFiles };
-  }, {});
-  // Remove files which are in fact previously found bundles
-  bundleUrls.forEach((bundleUrl) => {
-    const bundleFilename = bundleUrl.split('/').pop();
-    if (bundleFilename in files) {
-      delete files[bundleFilename];
-    }
-  });
-  extractingFiles.done(`Extracted ${Object.keys(files).length} files.`);
-
-  if (initialPass) {
-    // On the first pass, the function will try and use extracted data to find even more data
-    let bootstrapFile = files['webpack/bootstrap'];
-    if (!bootstrapFile) {
-      // Sometimes bootstrap file is called "webpack/bootstrap f4db4f391c7f060fcb57" or similar
-      const foundFilename = Object.keys(files).find(filename => filename.startsWith('webpack/bootstrap '));
-      if (foundFilename) {
-        bootstrapFile = files[foundFilename];
+  let files;
+  try {
+    files = await extractFilesFromMaps(sourceMapsContent);
+    // Remove files which are in fact previously found bundles
+    allBundleUrls.forEach((bundleUrl) => {
+      const bundleFilename = bundleUrl.split('/').pop();
+      if (bundleFilename in files) {
+        delete files[bundleFilename];
       }
-    }
-
-    if (bootstrapFile) {
-      info('Found Webpack bootstrap file. Extracting data and retrying…');
-      const secondaryBundleUrls = await getBundlesFromBootstrap(bootstrapFile, bundleUrls[0]);
-      await extractFilesFromBundles(projectName, [...bundleUrls, ...secondaryBundleUrls], false);
-    } else {
-      await extractFilesFromBundles(projectName, bundleUrls, false);
-    }
-  } else {
-    // On the second pass, the function will write all files found to results directory
-    const writingAllFiles = makeProgress('Writing all files');
-    await writeFiles(files, projectName);
-    writingAllFiles.done();
-
-    const extractingModules = makeProgress('Extracting node modules');
-    const nodeModules = await extractNodeModules(projectName, files);
-    extractingModules.done(`Extracted ${nodeModules.length} node modules.`);
+    });
+    extractingFiles.done(`Extracted ${Object.keys(files).length} files.`);
+  } catch (err) {
+    extractingFiles.error(err);
+    throw err;
   }
+
+  const writingAllFiles = makeProgress('Writing all files');
+  await writeFiles(files, projectName);
+  writingAllFiles.done();
+
+  const extractingModules = makeProgress('Extracting node modules');
+  const nodeModules = await extractNodeModules(projectName, files);
+  extractingModules.done(`Extracted ${nodeModules.length} node modules.`);
 };
 
 module.exports = extractFilesFromBundles;
