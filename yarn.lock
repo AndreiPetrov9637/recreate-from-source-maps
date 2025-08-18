@@ -303,6 +303,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"chalk@npm:^5.6.0":
+  version: 5.6.0
+  resolution: "chalk@npm:5.6.0"
+  checksum: 245d4b53c29c88da9e291f318c86b6b3ee65aa81568f9e10fafc984a6ef520412dee513057d07cc0f4614ab5a46cb07a0394fab3794d88d48c89c17b2d8fbf7f
+  languageName: node
+  linkType: hard
+
 "color-convert@npm:^2.0.1":
   version: 2.0.1
   resolution: "color-convert@npm:2.0.1"
@@ -1681,7 +1688,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "recreate-from-source-maps@workspace:."
   dependencies:
-    chalk: ^3.0.0
+    chalk: ^5.6.0
     eslint: ^8.26.0
     eslint-config-wojtekmaj: ^0.7.1
     follow-redirects: ^1.14.1
